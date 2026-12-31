@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLM Code Generator - PBP</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,sans-serif;background:#f1f3f4;color:#222;display:flex;flex-direction:column;height:100vh}
+  header{background:#04aa6d;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:18px;margin:0}
+  #chips{padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border-bottom:1px solid #ddd}
+  #chips button{border:1px solid #04aa6d;background:#fff;color:#04aa6d;border-radius:14px;padding:4px 10px;cursor:pointer;font-size:13px}
+  #chips button:hover{background:#04aa6d;color:#fff}
+  #log{flex:1;overflow:auto;padding:16px}
+  .msg{max-width:900px;margin:0 auto 14px}
+  .user{background:#d7f0e4;padding:10px 14px;border-radius:10px;white-space:pre-wrap}
+  .bot{background:#fff;padding:10px 14px;border-radius:10px;border:1px solid #ddd}
+  .bot p{margin:6px 0;white-space:pre-wrap}
+  .ex{border:1px solid #ccc;border-radius:6px;margin:10px 0;overflow:hidden}
+  .ex .bar{display:flex;gap:6px;align-items:center;background:#e7e9eb;padding:4px 8px;font-size:12px}
+  .ex .bar b{flex:1;text-transform:uppercase}
+  .ex button{background:#04aa6d;color:#fff;border:0;border-radius:4px;padding:4px 10px;cursor:pointer}
+  .ex button.alt{background:#555}
+  .ex textarea{width:100%;height:200px;border:0;border-bottom:1px solid #ccc;font:13px/1.4 monospace;padding:8px;resize:vertical;background:#282c34;color:#e6e6e6}
+  .ex iframe{width:100%;height:220px;border:0;background:#fff;display:block}
+  form{display:flex;gap:8px;padding:10px 16px;background:#fff;border-top:1px solid #ddd}
+  form textarea{flex:1;height:56px;resize:none;padding:8px;font:inherit}
+  form button{background:#04aa6d;color:#fff;border:0;padding:0 20px;border-radius:6px;cursor:pointer;font-size:15px}
+  form button:disabled{background:#999}
+</style>
+</head>
+<body>
+<header><h1>SLM Code Generator — HTML, CSS, JS &amp; PHP</h1><small id="model"></small></header>
+<div id="chips"></div>
+<div id="log"><div class="msg bot"><p>Halo! Tulis teori dasar web statis atau PHP, lalu saya buatkan contoh kode + preview (seperti w3schools). Coba klik salah satu rekomendasi prompt di atas.</p></div></div>
+<form id="f">
+  <textarea id="q" placeholder="Contoh: Teori CSS class dan id: class bisa dipakai berulang (.nama), id unik (#nama). Buat contohnya."></textarea>
+  <button id="send">Kirim</button>
+</form>
+<script>
+const PROMPTS = [
+  "Teori CSS class dan id: class dipakai banyak elemen (.nama), id unik (#nama). Buat contoh kode dan preview.",
+  "Teori HTML tabel: tag table, tr, th, td dan atribut border. Buat contoh tabel data mahasiswa.",
+  "Teori HTML form: input, label, button dan atribut required. Buat form login sederhana.",
+  "Teori JavaScript DOM: getElementById dan event onclick untuk mengubah teks. Buat contoh.",
+  "Teori JavaScript: validasi form dengan event submit dan preventDefault, tampilkan alert.",
+  "Teori CSS flexbox: display flex, justify-content, align-items. Buat 3 kotak sejajar.",
+  "Teori PHP variabel dan echo: tipe string, integer, double. Buat contoh menampilkan nilai dan date().",
+  "Teori PHP array dan foreach: tampilkan daftar tim dalam <li>.",
+  "Teori PHP class dan object: property, method, __construct, static. Buat class Buku.",
+  "Teori PHP PDO select: prepare, execute, fetchAll. Buat contoh dengan SQLite in-memory tabel penulis."
+];
+const log = document.getElementById('log'), q = document.getElementById('q'), send = document.getElementById('send');
+let history = [];
+fetch('config.json.php').then(r=>r.json()).then(c=>document.getElementById('model').textContent='Model: '+c.model);
+PROMPTS.forEach(p=>{const b=document.createElement('button');b.textContent=p.split(':')[0];b.title=p;b.type='button';b.onclick=()=>{q.value=p;q.focus()};document.getElementById('chips').append(b)});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit()}});
+
+function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+
+function render(box, text){
+  box.replaceChildren();
+  const parts = text.split(/```/);
+  parts.forEach((part,i)=>{
+    if(i%2===0){ if(part.trim()) box.append(el('p','',part.trim())); return; }
+    const nl = part.indexOf('\n');
+    const lang = (part.slice(0,nl).trim()||'html').toLowerCase();
+    const code = part.slice(nl+1).replace(/\n$/,'');
+    box.append(example(lang, code, i===parts.length-1 && parts.length%2===0));
+  });
+}
+
+function example(lang, code, incomplete){
+  const w = el('div','ex'), bar = el('div','bar'), ta = el('textarea');
+  ta.value = code; ta.spellcheck = false;
+  bar.append(el('b','',lang));
+  const runnable = ['html','css','js','javascript','php'].includes(lang);
+  const frame = el('iframe');
+  frame.setAttribute('sandbox','allow-scripts allow-forms allow-modals'); // tanpa allow-same-origin
+  const run = el('button','','▶ Preview');
+  const copy = el('button','alt','Salin');
+  copy.onclick=()=>navigator.clipboard.writeText(ta.value);
+  run.onclick=async()=>{
+    const src = ta.value;
+    if(lang==='php'){
+      const r = await fetch('run.php',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(src)});
+      frame.srcdoc = await r.text();
+    } else if(lang==='css'){
+      frame.srcdoc = '<style>'+src+'</style><h1>Judul</h1><p class="a">Paragraf</p><p id="b">Paragraf id</p><div class="box">Box</div>';
+    } else if(lang==='js'||lang==='javascript'){
+      frame.srcdoc = '<body><div id="out"></div><script>'+src.replace(/<\/script/gi,'<\\/script')+'<\/script>';
+    } else frame.srcdoc = src;
+  };
+  if(runnable) bar.append(run);
+  bar.append(copy);
+  w.append(bar, ta);
+  if(runnable){ w.append(frame); if(!incomplete) setTimeout(()=>run.click(),0); }
+  return w;
+}
+
+f.onsubmit = async e=>{
+  e.preventDefault();
+  const text = q.value.trim(); if(!text) return;
+  q.value=''; send.disabled=true;
+  history.push({role:'user',content:text});
+  log.append(Object.assign(el('div','msg user',text)));
+  const box = el('div','msg bot'); box.append(el('p','','⏳ menunggu model...')); log.append(box);
+  let acc = '';
+  try{
+    const res = await fetch('chat.php',{method:'POST',body:JSON.stringify({messages:history})});
+    const rd = res.body.getReader(), dec = new TextDecoder(); let buf='';
+    while(true){
+      const {done,value} = await rd.read(); if(done) break;
+      buf += dec.decode(value,{stream:true});
+      const lines = buf.split('\n'); buf = lines.pop();
+      for(const l of lines){ if(!l.trim()) continue;
+        const j = JSON.parse(l);
+        if(j.error){ acc += '\n[Error] '+(j.error.message||j.error); }
+        else if(j.message) acc += j.message.content;
+      }
+      // render tanpa auto-run saat streaming: hanya teks mentah sampai selesai
+      box.replaceChildren(el('p','',acc)); log.scrollTop=log.scrollHeight;
+    }
+  }catch(err){ acc += '\n[Error] '+err.message; }
+  render(box, acc); history.push({role:'assistant',content:acc});
+  log.scrollTop=log.scrollHeight; send.disabled=false;
+};
+</script>
+</body>
+</html>

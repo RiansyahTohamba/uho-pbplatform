@@ -1,0 +1,24 @@
+# SLM Code Generator (Docker Compose)
+
+Chat dengan Small Language Model lokal (Ollama + `qwen2.5-coder:1.5b`) untuk membuat contoh kode
+dari teori dasar **HTML/CSS/JS** (folder `web-statis`) dan **PHP dasar** (`index.php`, `fungsi.php`, `db_select.php`),
+lengkap dengan **preview** gaya w3schools.
+
+## Menjalankan
+```bash
+cd slm-coder
+docker compose up -d --build
+docker compose logs -f model-pull   # tunggu unduhan model selesai (~1 GB)
+```
+Buka http://localhost:8080, klik salah satu rekomendasi prompt (mis. *Teori CSS class dan id*), kirim.
+Bot membalas dengan penjelasan singkat + kode; tombol **▶ Preview** menampilkan hasilnya
+(kode bisa diedit di kotak lalu di-preview ulang).
+
+## Ganti model
+`SLM_MODEL=qwen2.5-coder:3b docker compose up -d` (alternatif: `llama3.2:3b`, `deepseek-coder:1.3b`).
+GPU NVIDIA: aktifkan blok `deploy` di `docker-compose.yml`.
+
+## Catatan keamanan
+- Port hanya terikat ke `127.0.0.1`. `run.php` menjalankan PHP hasil generate dengan timeout & fungsi shell dinonaktifkan,
+  tetapi tetap **hanya untuk latihan lokal**, jangan diekspos ke internet.
+- Preview HTML/JS berjalan di iframe `sandbox` tanpa `allow-same-origin`.

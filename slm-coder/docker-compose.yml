@@ -1,0 +1,63 @@
+# SLM Code Generator untuk materi Web Statis (HTML/CSS/JS) dan PHP dasar.
+# Jalankan:  docker compose up -d     lalu buka http://localhost:8080
+# Ganti model: SLM_MODEL=qwen2.5-coder:3b docker compose up -d
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: slm-ollama
+    environment:
+      OLLAMA_HOST: 0.0.0.0
+      OLLAMA_ORIGINS: "*"
+      OLLAMA_KEEP_ALIVE: 30m
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    # Untuk GPU NVIDIA, hapus komentar berikut:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # Mengunduh model sekali saja lalu berhenti.
+  model-pull:
+    image: ollama/ollama:latest
+    container_name: slm-model-pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${SLM_MODEL:-qwen2.5-coder:1.5b}"]
+    restart: "no"
+
+  # UI chat + preview (PHP/Apache). Preview PHP dijalankan di container terpisah.
+  chat:
+    build: ./app
+    container_name: slm-chat
+    depends_on:
+      - ollama
+    environment:
+      SLM_MODEL: ${SLM_MODEL:-qwen2.5-coder:1.5b}
+      OLLAMA_URL: http://ollama:11434
+    ports:
+      - "127.0.0.1:8080:80"
+    # Materi contoh dari repo ini dipakai sebagai konteks (read-only).
+    volumes:
+      - ../web-statis:/materi/web-statis:ro
+      - ../index.php:/materi/index.php:ro
+      - ../fungsi.php:/materi/fungsi.php:ro
+      - ../db_select.php:/materi/db_select.php:ro
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
