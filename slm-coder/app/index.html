@@ -13,6 +13,11 @@
   header select{padding:3px;margin-right:8px}
   .stage{color:#666;font-style:italic}
   details.pikir{background:#f7f7f7;border-left:3px solid #f5a623;padding:4px 10px;margin:6px 0;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;max-width:1800px;margin:0 auto 14px}
+  .card h3{margin:0;color:#04aa6d}
+  .card small{color:#666}
+  .card .ex textarea{height:140px}
+  form button{white-space:nowrap}
   #chips{padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border-bottom:1px solid #ddd}
   #chips button{border:1px solid #04aa6d;background:#fff;color:#04aa6d;border-radius:14px;padding:4px 10px;cursor:pointer;font-size:13px}
   #chips button:hover{background:#04aa6d;color:#fff}
@@ -42,6 +47,7 @@
 <form id="f">
   <textarea id="q" placeholder="Contoh: Teori CSS class dan id: class bisa dipakai berulang (.nama), id unik (#nama). Buat contohnya."></textarea>
   <button id="send">Kirim</button>
+  <button id="cmp" type="button" title="Jalankan prompt yang sama ke semua teknik" style="background:#555">Bandingkan semua</button>
 </form>
 <script>
 const PROMPTS = [
@@ -56,7 +62,7 @@ const PROMPTS = [
   "Teori PHP class dan object: property, method, __construct, static. Buat class Buku.",
   "Teori PHP PDO select: prepare, execute, fetchAll. Buat contoh dengan SQLite in-memory tabel penulis."
 ];
-const log = document.getElementById('log'), q = document.getElementById('q'), send = document.getElementById('send');
+const cmp = document.getElementById('cmp'), log = document.getElementById('log'), q = document.getElementById('q'), send = document.getElementById('send');
 let history = [];
 const tek=document.getElementById('tek'), tekinfo=document.getElementById('tekinfo');
 fetch('config.json.php').then(r=>r.json()).then(c=>{
@@ -70,10 +76,10 @@ q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefau
 
 function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 
-function render(box, text){
+function render(box, text, label){
   box.replaceChildren();
   const pk=[...text.matchAll(/<pikir>([\s\S]*?)<\/pikir>/g)];
-  pk.forEach(m=>{const d=el('details','pikir');const b=el('div','',m[1].trim());b.style.whiteSpace='pre-wrap';d.append(el('summary','','Penalaran / rencana ('+tek.selectedOptions[0].text+')'),b);box.append(d)});
+  pk.forEach(m=>{const d=el('details','pikir');const b=el('div','',m[1].trim());b.style.whiteSpace='pre-wrap';d.append(el('summary','','Penalaran / rencana ('+(label||tek.selectedOptions[0].text)+')'),b);box.append(d)});
   text=text.replace(/<pikir>[\s\S]*?<\/pikir>/g,'').replace(/<pikir>[\s\S]*$/,'');
   const parts = text.split(/```/);
   parts.forEach((part,i)=>{
@@ -113,16 +119,11 @@ function example(lang, code, incomplete){
   return w;
 }
 
-f.onsubmit = async e=>{
-  e.preventDefault();
-  const text = q.value.trim(); if(!text) return;
-  q.value=''; send.disabled=true;
-  history.push({role:'user',content:text});
-  log.append(Object.assign(el('div','msg user',text)));
-  const box = el('div','msg bot'); box.append(el('p','','⏳ menunggu model...')); log.append(box);
+async function ask(messages, technique, box, label){
   let acc = '', stageMsg = '';
+  box.replaceChildren(el('p','stage','⏳ menunggu model...'));
   try{
-    const res = await fetch('chat.php',{method:'POST',body:JSON.stringify({messages:history,technique:tek.value})});
+    const res = await fetch('chat.php',{method:'POST',body:JSON.stringify({messages,technique})});
     const rd = res.body.getReader(), dec = new TextDecoder(); let buf='';
     while(true){
       const {done,value} = await rd.read(); if(done) break;
@@ -134,12 +135,43 @@ f.onsubmit = async e=>{
         if(j.error){ acc += '\n[Error] '+(j.error.message||j.error); }
         else if(j.message) acc += j.message.content;
       }
-      // render tanpa auto-run saat streaming: hanya teks mentah sampai selesai
+      // tanpa auto-run saat streaming: teks mentah sampai selesai
       box.replaceChildren(el('p',acc?'':'stage',acc||('⏳ '+(stageMsg||'menunggu model...')))); log.scrollTop=log.scrollHeight;
     }
   }catch(err){ acc += '\n[Error] '+err.message; }
-  render(box, acc); history.push({role:'assistant',content:acc});
-  log.scrollTop=log.scrollHeight; send.disabled=false;
+  render(box, acc, label);
+  return acc;
+}
+
+f.onsubmit = async e=>{
+  e.preventDefault();
+  const text = q.value.trim(); if(!text) return;
+  q.value=''; send.disabled = cmp.disabled = true;
+  history.push({role:'user',content:text});
+  log.append(el('div','msg user',text));
+  const box = el('div','msg bot'); log.append(box);
+  const acc = await ask(history, tek.value, box, tek.selectedOptions[0].text);
+  history.push({role:'assistant',content:acc});
+  log.scrollTop=log.scrollHeight; send.disabled = cmp.disabled = false;
+};
+
+// Mode bandingkan: prompt yang sama dijalankan ke semua teknik (berurutan, karena model lokal hanya satu).
+cmp.onclick = async ()=>{
+  const text = q.value.trim(); if(!text) return;
+  q.value=''; send.disabled = cmp.disabled = true;
+  const msgs = [...history, {role:'user',content:text}];   // tidak masuk riwayat chat
+  log.append(el('div','msg user','[Bandingkan semua teknik] '+text));
+  const grid = el('div','grid'); log.append(grid);
+  const cards = [...tek.options].map(o=>{
+    const c = el('div','bot card'), h = el('h3','',o.text), t = el('small','','menunggu antrean...'), b = el('div');
+    c.append(h,t,b); grid.append(c); return {id:o.value,label:o.text,t,b};
+  });
+  for(const c of cards){
+    c.t.textContent='berjalan...'; const t0=performance.now();
+    await ask(msgs, c.id, c.b, c.label);
+    c.t.textContent='selesai dalam '+((performance.now()-t0)/1000).toFixed(1)+' detik';
+  }
+  send.disabled = cmp.disabled = false; log.scrollTop=log.scrollHeight;
 };
 </script>
 </body>

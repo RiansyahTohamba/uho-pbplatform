@@ -35,3 +35,9 @@ GPU NVIDIA: aktifkan blok `deploy` di `docker-compose.yml`.
 
 Untuk membandingkan akurasi, kirim prompt yang sama dengan tiap teknik lalu bandingkan preview-nya.
 Teknik multi-tahap lebih lambat (2-3x panggilan model). Contoh few-shot ada di `app/techniques.php` (`FEWSHOT`).
+
+## Mode "Bandingkan semua"
+Tulis prompt lalu klik **Bandingkan semua** (di samping Kirim). Prompt yang sama dijalankan ke keenam teknik
+secara berurutan (model lokal memproses satu per satu). Hasilnya tampil berdampingan dalam kartu:
+penjelasan, kode yang bisa diedit, preview, dan waktu pemrosesan tiap teknik.
+Hasil mode ini tidak masuk riwayat chat. Total waktu kira-kira jumlah semua teknik, jadi di CPU bisa beberapa menit.
