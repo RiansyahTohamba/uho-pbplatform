@@ -22,3 +22,16 @@ GPU NVIDIA: aktifkan blok `deploy` di `docker-compose.yml`.
 - Port hanya terikat ke `127.0.0.1`. `run.php` menjalankan PHP hasil generate dengan timeout & fungsi shell dinonaktifkan,
   tetapi tetap **hanya untuk latihan lokal**, jangan diekspos ke internet.
 - Preview HTML/JS berjalan di iframe `sandbox` tanpa `allow-same-origin`.
+
+## Teknik prompting (pilih di pojok kanan atas)
+| Teknik | Cara kerja |
+|---|---|
+| Zero-shot | Langsung minta kode (baseline). |
+| Few-shot | 2 contoh tanya-jawab disisipkan sebelum pertanyaan. |
+| Chain of Thought | Model bernalar di `<pikir>` dulu, lalu menulis kode. |
+| Plan-then-Code | Tahap 1 rencana tanpa kode, tahap 2 kode mengikuti rencana. |
+| Self-Refine | Draft, lalu model memeriksa & memperbaiki drafnya sendiri. |
+| Verify & Repair | Kode PHP di-`php -l`; error dikirim balik ke model (maks 2x). |
+
+Untuk membandingkan akurasi, kirim prompt yang sama dengan tiap teknik lalu bandingkan preview-nya.
+Teknik multi-tahap lebih lambat (2-3x panggilan model). Contoh few-shot ada di `app/techniques.php` (`FEWSHOT`).

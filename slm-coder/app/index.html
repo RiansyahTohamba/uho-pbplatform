@@ -9,6 +9,10 @@
   body{margin:0;font-family:system-ui,sans-serif;background:#f1f3f4;color:#222;display:flex;flex-direction:column;height:100vh}
   header{background:#04aa6d;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center}
   header h1{font-size:18px;margin:0}
+  #tekinfo{background:#fffbe6;padding:6px 16px;font-size:13px;border-bottom:1px solid #eee}
+  header select{padding:3px;margin-right:8px}
+  .stage{color:#666;font-style:italic}
+  details.pikir{background:#f7f7f7;border-left:3px solid #f5a623;padding:4px 10px;margin:6px 0;font-size:13px}
   #chips{padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border-bottom:1px solid #ddd}
   #chips button{border:1px solid #04aa6d;background:#fff;color:#04aa6d;border-radius:14px;padding:4px 10px;cursor:pointer;font-size:13px}
   #chips button:hover{background:#04aa6d;color:#fff}
@@ -31,7 +35,8 @@
 </style>
 </head>
 <body>
-<header><h1>SLM Code Generator — HTML, CSS, JS &amp; PHP</h1><small id="model"></small></header>
+<header><h1>SLM Code Generator — HTML, CSS, JS &amp; PHP</h1><span><label>Teknik: <select id="tek"></select></label> <small id="model"></small></span></header>
+<div id="tekinfo"></div>
 <div id="chips"></div>
 <div id="log"><div class="msg bot"><p>Halo! Tulis teori dasar web statis atau PHP, lalu saya buatkan contoh kode + preview (seperti w3schools). Coba klik salah satu rekomendasi prompt di atas.</p></div></div>
 <form id="f">
@@ -53,7 +58,13 @@ const PROMPTS = [
 ];
 const log = document.getElementById('log'), q = document.getElementById('q'), send = document.getElementById('send');
 let history = [];
-fetch('config.json.php').then(r=>r.json()).then(c=>document.getElementById('model').textContent='Model: '+c.model);
+const tek=document.getElementById('tek'), tekinfo=document.getElementById('tekinfo');
+fetch('config.json.php').then(r=>r.json()).then(c=>{
+  document.getElementById('model').textContent='Model: '+c.model;
+  c.teknik.forEach(t=>tek.append(new Option(t.nama,t.id)));
+  const show=()=>tekinfo.textContent=c.teknik.find(t=>t.id===tek.value).info;
+  tek.onchange=show; show();
+});
 PROMPTS.forEach(p=>{const b=document.createElement('button');b.textContent=p.split(':')[0];b.title=p;b.type='button';b.onclick=()=>{q.value=p;q.focus()};document.getElementById('chips').append(b)});
 q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit()}});
 
@@ -61,6 +72,9 @@ function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.classNa
 
 function render(box, text){
   box.replaceChildren();
+  const pk=[...text.matchAll(/<pikir>([\s\S]*?)<\/pikir>/g)];
+  pk.forEach(m=>{const d=el('details','pikir');const b=el('div','',m[1].trim());b.style.whiteSpace='pre-wrap';d.append(el('summary','','Penalaran / rencana ('+tek.selectedOptions[0].text+')'),b);box.append(d)});
+  text=text.replace(/<pikir>[\s\S]*?<\/pikir>/g,'').replace(/<pikir>[\s\S]*$/,'');
   const parts = text.split(/```/);
   parts.forEach((part,i)=>{
     if(i%2===0){ if(part.trim()) box.append(el('p','',part.trim())); return; }
@@ -106,9 +120,9 @@ f.onsubmit = async e=>{
   history.push({role:'user',content:text});
   log.append(Object.assign(el('div','msg user',text)));
   const box = el('div','msg bot'); box.append(el('p','','⏳ menunggu model...')); log.append(box);
-  let acc = '';
+  let acc = '', stageMsg = '';
   try{
-    const res = await fetch('chat.php',{method:'POST',body:JSON.stringify({messages:history})});
+    const res = await fetch('chat.php',{method:'POST',body:JSON.stringify({messages:history,technique:tek.value})});
     const rd = res.body.getReader(), dec = new TextDecoder(); let buf='';
     while(true){
       const {done,value} = await rd.read(); if(done) break;
@@ -116,11 +130,12 @@ f.onsubmit = async e=>{
       const lines = buf.split('\n'); buf = lines.pop();
       for(const l of lines){ if(!l.trim()) continue;
         const j = JSON.parse(l);
+        if(j.stage){ stageMsg=j.stage; continue; }
         if(j.error){ acc += '\n[Error] '+(j.error.message||j.error); }
         else if(j.message) acc += j.message.content;
       }
       // render tanpa auto-run saat streaming: hanya teks mentah sampai selesai
-      box.replaceChildren(el('p','',acc)); log.scrollTop=log.scrollHeight;
+      box.replaceChildren(el('p',acc?'':'stage',acc||('⏳ '+(stageMsg||'menunggu model...')))); log.scrollTop=log.scrollHeight;
     }
   }catch(err){ acc += '\n[Error] '+err.message; }
   render(box, acc); history.push({role:'assistant',content:acc});
