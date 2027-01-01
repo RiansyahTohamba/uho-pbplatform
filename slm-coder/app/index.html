@@ -18,6 +18,8 @@
   .card small{color:#666}
   .card .ex textarea{height:140px}
   form button{white-space:nowrap}
+  table.rank{border-collapse:collapse;margin-top:6px}
+  table.rank td,table.rank th{border:1px solid #ccc;padding:4px 12px;text-align:left}
   #chips{padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border-bottom:1px solid #ddd}
   #chips button{border:1px solid #04aa6d;background:#fff;color:#04aa6d;border-radius:14px;padding:4px 10px;cursor:pointer;font-size:13px}
   #chips button:hover{background:#04aa6d;color:#fff}
@@ -63,7 +65,7 @@ const PROMPTS = [
   "Teori PHP PDO select: prepare, execute, fetchAll. Buat contoh dengan SQLite in-memory tabel penulis."
 ];
 const cmp = document.getElementById('cmp'), log = document.getElementById('log'), q = document.getElementById('q'), send = document.getElementById('send');
-let history = [];
+let history = [], lastScore = null;
 const tek=document.getElementById('tek'), tekinfo=document.getElementById('tekinfo');
 fetch('config.json.php').then(r=>r.json()).then(c=>{
   document.getElementById('model').textContent='Model: '+c.model;
@@ -119,6 +121,114 @@ function example(lang, code, incomplete){
   return w;
 }
 
+
+// ===== Skor otomatis (heuristik, 0-100) =====
+// Bobot: blok kode 10, satu blok 10, sintaks 30, bisa jalan 20, kata kunci materi 30.
+const VOID=new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
+const KEYS=[ // [regex di prompt, regex di kode, bahasa]
+ [/\bclass\b.*\bid\b|\bclass dan id\b/i,/class="[^"]+"[\s\S]*id="[^"]+"|id="[^"]+"[\s\S]*class="/,'web'],
+ [/\btabel|table\b/i,/<table[\s\S]*<tr[\s\S]*<t[dh]/i,'web'],
+ [/\bform\b/i,/<form[\s\S]*<input/i,'web'],
+ [/\blabel\b/i,/<label/i,'web'],
+ [/\bbutton\b/i,/<button|type="submit"/i,'web'],
+ [/\brequired\b/i,/\brequired\b/,'web'],
+ [/flexbox|display:? ?flex/i,/display:\s*flex/i,'web'],
+ [/justify-content/i,/justify-content/i,'web'],
+ [/align-items/i,/align-items/i,'web'],
+ [/getElementById/i,/getElementById/,'web'],
+ [/onclick/i,/onclick|addEventListener\(['"]click/i,'web'],
+ [/preventDefault/i,/preventDefault/,'web'],
+ [/\bsubmit\b/i,/submit/i,'web'],
+ [/\balert\b/i,/alert\(/,'web'],
+ [/\bimg\b|gambar/i,/<img/i,'web'],
+ [/<li>|\blist\b|daftar/i,/<li/i,'web'],
+ [/\becho\b/i,/\becho\b|\bprint\b|<\?=/,'php'],
+ [/\bforeach\b/i,/\bforeach\s*\(/,'php'],
+ [/\barray\b/i,/\barray\s*\(|\[\s*['"\w]/,'php'],
+ [/\bclass\b|\bobject\b/i,/\bclass\s+\w+/,'php'],
+ [/__construct/i,/__construct/,'php'],
+ [/\bstatic\b/i,/\bstatic\s+(function|\$)/,'php'],
+ [/\bproperty\b/i,/\b(var|public|private|protected)\s+\$/,'php'],
+ [/\bmethod\b/i,/function\s+\w+/,'php'],
+ [/\bPDO\b/i,/new PDO/,'php'],
+ [/\bprepare\b/i,/->prepare\(/,'php'],
+ [/\bexecute\b/i,/->execute\(/,'php'],
+ [/fetchAll/i,/fetchAll\(/,'php'],
+ [/SQLite/i,/sqlite::memory:/i,'php'],
+ [/\bdate\(/i,/\bdate\(/,'php'],
+ [/\bvariabel\b/i,/\$\w+\s*=/,'php'],
+];
+function tagsBalanced(html){
+  const clean=html.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,m=>m.match(/^<\w+[^>]*>/)[0]+m.match(/<\/\w+>$/)[0]);
+  const st=[], re=/<(\/?)([a-zA-Z][\w-]*)\b[^>]*?(\/?)>/g; let m;
+  while((m=re.exec(clean))){
+    const [, close, name0, self]=m, name=name0.toLowerCase();
+    if(VOID.has(name)||self) continue;
+    if(!close) st.push(name);
+    else { if(['p','li','td','th','tr','body','html','head'].includes(name) && st[st.length-1]!==name && !st.includes(name)) return 'tag penutup </'+name+'> tanpa pembuka';
+           while(st.length&&st[st.length-1]!==name&&['p','li','td','th','tr','dt','dd'].includes(st[st.length-1])) st.pop();
+           if(st.pop()!==name) return 'tag <'+name+'> tidak seimbang'; }
+  }
+  const left=st.filter(n=>!['p','li','td','th','tr','body','html','head','dt','dd'].includes(n));
+  return left.length?'tag belum ditutup: <'+left[left.length-1]+'>':null;
+}
+function braces(c){ let d=0; for(const ch of c.replace(/\/\*[\s\S]*?\*\//g,'')){ if(ch==='{')d++; if(ch==='}'&&--d<0) return 'kurung } berlebih'; } return d?'kurung { belum ditutup':null; }
+function jsSyntax(c){ try{ new Function(c); return null; }catch(e){ return e.message; } }
+function norm(l){ return l==='javascript'?'js':l; }
+
+async function checkBlock(lang, code){
+  lang=norm(lang); const r={syntax:null, run:null, web:false};
+  if(lang==='php'){
+    try{ const j=await (await fetch('score.php',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)})).json();
+      r.syntax=j.syntax_ok?null:(j.syntax_msg||'syntax error'); r.run=j.run_ok?null:(j.run_msg||'gagal jalan'); }
+    catch(e){ r.syntax='scorer gagal: '+e.message; r.run='-'; }
+  } else if(lang==='css'){
+    r.syntax=braces(code)||(/[^{}]+\{[^{}]*:[^{}]*\}/.test(code)?null:'tidak ada aturan CSS valid'); r.run='skip';
+  } else if(lang==='js'){
+    r.syntax=jsSyntax(code); r.run='skip';
+  } else if(lang==='html'){
+    r.web=true; r.syntax=tagsBalanced(code);
+    const d=new DOMParser().parseFromString(code,'text/html');
+    d.querySelectorAll('style').forEach(s=>{ r.syntax=r.syntax||braces(s.textContent); });
+    d.querySelectorAll('script:not([src])').forEach(s=>{ r.syntax=r.syntax||jsSyntax(s.textContent); });
+    d.querySelectorAll('script,style').forEach(n=>n.remove());
+    r.run=(d.body.textContent.trim()||d.body.querySelector('img,input,button,table,canvas,svg'))?null:'halaman kosong (tidak ada konten terlihat)';
+  } else { r.syntax='bahasa tidak dikenal: '+lang; r.run='-'; }
+  return r;
+}
+
+async function scoreAnswer(prompt, text){
+  const text2=text.replace(/<pikir>[\s\S]*?<\/pikir>/g,'');
+  const blocks=[]; const re=/```(\w*)[^\n]*\n([\s\S]*?)```/g; let m;
+  while((m=re.exec(text2))) blocks.push({lang:(m[1]||'html').toLowerCase(), code:m[2]});
+  const checks=[]; const add=(name,w,ok,note)=>checks.push({name,w,got:ok===null?null:(typeof ok==='number'?ok:(ok?1:0)),note});
+  add('Ada blok kode',10,blocks.length>0, blocks.length?'':'tidak ada blok ```kode```');
+  add('Satu blok kode (sesuai instruksi)',10,blocks.length===1? 1 : (blocks.length===0?0:0.5), blocks.length>1?blocks.length+' blok':'');
+  if(blocks.length){
+    const res=await Promise.all(blocks.map(b=>checkBlock(b.lang,b.code)));
+    const synOk=res.filter(r=>!r.syntax).length/res.length;
+    add('Sintaks valid',30,synOk,res.map(r=>r.syntax).filter(Boolean).join('; '));
+    const runnable=res.filter(r=>r.run!=='skip');
+    add('Bisa dijalankan / tampil',20,runnable.length?runnable.filter(r=>!r.run).length/runnable.length:null,runnable.map(r=>r.run).filter(Boolean).join('; '));
+    const all=blocks.map(b=>b.code).join('\n'), isPhp=blocks.some(b=>b.lang==='php');
+    const terms=KEYS.filter(k=>k[0].test(prompt)&&(isPhp?k[2]==='php':k[2]==='web'));
+    const missing=terms.filter(k=>!k[1].test(all));
+    add('Sesuai kata kunci materi',30,terms.length?(terms.length-missing.length)/terms.length:null,
+        terms.length?(missing.length?'belum muncul: '+missing.map(k=>k[0].source.replace(/\\b/g,'').split('|')[0]).join(', '):''):'tidak ada kata kunci dikenali');
+  } else { add('Sintaks valid',30,0,''); add('Bisa dijalankan / tampil',20,0,''); add('Sesuai kata kunci materi',30,0,''); }
+  const app=checks.filter(c=>c.got!==null), totalW=app.reduce((a,c)=>a+c.w,0);
+  const total=Math.round(app.reduce((a,c)=>a+c.w*c.got,0)/totalW*100);
+  return {total,checks};
+}
+function scoreBadge(sc){
+  const d=el('details','score'), col=sc.total>=80?'#1a9e5a':sc.total>=50?'#e08a00':'#d33';
+  const s=el('summary','','Skor otomatis: '+sc.total+'/100'); s.style.cssText='font-weight:bold;color:'+col+';cursor:pointer';
+  d.append(s);
+  sc.checks.forEach(c=>{ const p=el('div','', (c.got===null?'–':(c.got>=1?'✔':c.got>0?'◐':'✘'))+' '+c.name+(c.got===null?' (n/a)':' ('+Math.round(c.w*c.got)+'/'+c.w+')')+(c.note?' — '+c.note:'')); p.style.fontSize='12px'; d.append(p); });
+  d.style.cssText='margin-top:8px;border-top:1px dashed #ccc;padding-top:6px';
+  return d;
+}
+
 async function ask(messages, technique, box, label){
   let acc = '', stageMsg = '';
   box.replaceChildren(el('p','stage','⏳ menunggu model...'));
@@ -140,6 +250,10 @@ async function ask(messages, technique, box, label){
     }
   }catch(err){ acc += '\n[Error] '+err.message; }
   render(box, acc, label);
+  const lastUser=[...messages].reverse().find(m=>m.role==='user').content;
+  const badge=el('div','','⏳ menilai...'); box.append(badge);
+  let sc=null; try{ sc=await scoreAnswer(lastUser, acc); badge.replaceWith(scoreBadge(sc)); }catch(e){ badge.textContent='Skor gagal: '+e.message; }
+  box.dataset.score=sc?sc.total:-1; lastScore=sc;
   return acc;
 }
 
@@ -169,8 +283,14 @@ cmp.onclick = async ()=>{
   for(const c of cards){
     c.t.textContent='berjalan...'; const t0=performance.now();
     await ask(msgs, c.id, c.b, c.label);
-    c.t.textContent='selesai dalam '+((performance.now()-t0)/1000).toFixed(1)+' detik';
+    c.sec=(performance.now()-t0)/1000; c.score=lastScore?lastScore.total:0;
+    c.t.textContent='selesai dalam '+c.sec.toFixed(1)+' detik · skor '+c.score+'/100';
   }
+  const best=Math.max(...cards.map(c=>c.score));
+  cards.forEach(c=>{ if(c.score===best) c.b.parentElement.style.outline='3px solid #04aa6d'; });
+  const tb=el('table','rank'); tb.innerHTML='<tr><th>#</th><th>Teknik</th><th>Skor</th><th>Waktu (dtk)</th></tr>';
+  [...cards].sort((a,b)=>b.score-a.score||a.sec-b.sec).forEach((c,i)=>{ const r=tb.insertRow(); [i+1,c.label,c.score+'/100',c.sec.toFixed(1)].forEach(v=>r.insertCell().textContent=v); });
+  const sum=el('div','msg bot'); sum.append(el('b','','Peringkat teknik (skor tertinggi, lalu tercepat):'),tb); log.append(sum);
   send.disabled = cmp.disabled = false; log.scrollTop=log.scrollHeight;
 };
 </script>
